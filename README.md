@@ -1,72 +1,72 @@
-# PO Processing — DDI ERP Integration
+# neo-claw-poc-po-processing-ddi-erp
 
-A FastAPI backend that manages purchase orders, applies a configurable rules engine for approval decisions, and syncs approved POs to a DDI ERP system via a mock connector.
+FastAPI backend for AI-powered purchase order ingestion, approval rules engine, and DDI ERP sync.
 
-## What This Does
+## Features
 
-- **Purchase order CRUD** — create, list, and retrieve POs stored in an in-memory dict
-- **Approval rules management** — define rules with department filters and amount thresholds
-- **Rules engine** — evaluates a PO against all matching rules to produce an approval decision
-- **ERP sync** — approved POs are passed to an `ERPConnector` class with `connect()`, `sync_po()`, and `get_status()` methods (mock implementation; replace with real DDI ERP API calls)
+- **AI ingestion** — POST `/purchase-orders/ingest` accepts raw PDF/email text; GPT-4o extracts vendor/amount/department/description and auto-creates the PO
+- **SQLite persistence** — all POs and rules survive restarts (SQLAlchemy ORM)
+- **Audit log** — every approval decision writes timestamp, po_id, decision, triggered rules, confidence score
+- **Rules engine** — amount thresholds with optional department filters
+- **ERP sync** — graceful failure handling; sets `erp_sync_status=failed` with reason, never 500s
+- **API key auth** — `x-api-key` header required on all non-health endpoints
+- **Pagination** — `offset` + `limit` on `GET /purchase-orders`
+
+## Structure
+
+```
+src/
+├── main.py
+├── routes/
+│   ├── purchase_orders.py   # CRUD + /ingest + /approve
+│   └── rules.py
+├── models/
+│   ├── purchase_order.py    # SQLAlchemy + Pydantic schemas
+│   └── rule.py
+├── services/
+│   ├── ai_ingestion.py      # GPT-4o document extraction
+│   ├── rules_engine.py      # Approval evaluation logic
+│   └── erp_connector.py     # ERP HTTP integration
+├── db/database.py
+└── utils/auth.py
+tests/
+└── test_rules_engine.py
+```
 
 ## Setup
 
 ```bash
 cp .env.example .env
-# Fill in ERP credentials if connecting to a real ERP
 pip install -r requirements.txt
-uvicorn main:app --reload --port 8000
+cd src && uvicorn main:app --reload
 ```
 
-API docs available at `http://localhost:8000/docs`
+## Tests
+
+```bash
+pytest tests/
+```
+
+## Endpoints
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| POST | `/purchase-orders/ingest` | yes | AI extract PO from raw text |
+| POST | `/purchase-orders` | yes | Create PO manually |
+| GET | `/purchase-orders` | yes | List POs (offset/limit) |
+| GET | `/purchase-orders/{id}` | yes | Get single PO |
+| POST | `/purchase-orders/{id}/approve` | yes | Run rules engine + ERP sync |
+| GET | `/rules` | yes | List active rules |
+| POST | `/rules` | yes | Create rule |
+| DELETE | `/rules/{id}` | yes | Deactivate rule |
+| GET | `/health` | no | Health check |
 
 ## Environment Variables
 
 | Variable | Description |
 |---|---|
-| `ERP_API_URL` | Base URL of the DDI ERP API |
-| `ERP_API_KEY` | API key for ERP authentication |
-
-## Endpoints
-
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/purchase-orders` | Create a new PO |
-| `GET` | `/purchase-orders` | List all POs |
-| `GET` | `/purchase-orders/{id}` | Get single PO |
-| `GET` | `/rules` | List approval rules |
-| `POST` | `/rules` | Create an approval rule |
-| `POST` | `/purchase-orders/{id}/approve` | Run rules engine, return approval decision |
-| `GET` | `/health` | Health check |
-
-## Data Models
-
-**PurchaseOrder**
-- `vendor`, `amount`, `department`, `description`
-- `status`: `pending` | `approved` | `pending_approval`
-
-**ApprovalRule**
-- `name`, `max_amount`, `required_approver`
-- `department` (optional — if set, rule only applies to that department)
-
-## Rules Engine Logic
-
-1. Collect all rules that match the PO's department (or global rules with no department set)
-2. For each matching rule, check if `po.amount > rule.max_amount`
-3. If any rule blocks: `approved = false`, reason lists all blocking rules with escalation contacts
-4. If all rules pass: `approved = true`, PO is synced to ERP via `ERPConnector.sync_po()`
-
-## ERPConnector (Mock)
-
-The `ERPConnector` class in `main.py` provides three methods:
-- `connect()` — establishes session, returns connection metadata
-- `sync_po(po)` — sends PO to ERP, returns ERP reference ID
-- `get_status(erp_reference_id)` — queries ERP for current PO status
-
-Replace the mock return values with real HTTP calls to the DDI ERP API.
-
-## Tech Stack
-
-- **FastAPI** — REST API framework
-- **Pydantic v2** — data validation and serialization
-- **Uvicorn** — ASGI server
+| `OPENAI_API_KEY` | OpenAI API key for GPT-4o ingestion |
+| `API_KEY` | API key for `x-api-key` header auth |
+| `ERP_API_URL` | DDI ERP base URL |
+| `ERP_API_KEY` | DDI ERP API key |
+| `DATABASE_URL` | SQLAlchemy DB URL (default: `sqlite:///./po_processing.db`) |
