@@ -8,6 +8,7 @@ from models.purchase_order import (
     PurchaseOrderDB,
     AuditLogDB,
     IngestRequest,
+    RejectRequest,
 )
 from services.rules_engine import evaluate_rules
 from services.erp_connector import erp_connector
@@ -22,7 +23,8 @@ router = APIRouter(prefix="/purchase-orders", dependencies=[Depends(require_api_
 
 @router.post("/ingest", response_model=PurchaseOrderRead)
 def ingest_po(payload: IngestRequest, db: Session = Depends(get_db)):
-    """Accept raw PDF/email text, use GPT-4o to extract PO fields, create PO automatically."""
+    """Accept raw PDF/email text, use GPT-4o to extract PO fields, create PO automatically.
+    Falls back to deterministic extraction if OpenAI is unavailable."""
     try:
         extracted = extract_po_from_text(payload.text)
     except Exception as e:
@@ -102,4 +104,36 @@ def approve_po(po_id: int, db: Session = Depends(get_db)):
         "triggered_rules": result["triggered_rules"],
         "confidence_score": result["confidence_score"],
         "erp_sync_status": po.erp_sync_status,
+    }
+
+
+@router.post("/{po_id}/reject")
+def reject_po(po_id: int, payload: RejectRequest, db: Session = Depends(get_db)):
+    """Manually reject a PO with an explicit reason. Writes to audit trail."""
+    po = db.query(PurchaseOrderDB).filter(PurchaseOrderDB.id == po_id).first()
+    if not po:
+        raise HTTPException(status_code=404, detail="PO not found")
+
+    if po.status in ("approved", "rejected"):
+        raise HTTPException(
+            status_code=409,
+            detail=f"PO is already in terminal state: {po.status}",
+        )
+
+    po.status = "rejected"
+
+    audit = AuditLogDB(
+        po_id=po.id,
+        decision="rejected",
+        triggered_rules=json.dumps(["manual_rejection"]),
+        confidence_score=0.0,
+        reason=payload.reason,
+    )
+    db.add(audit)
+    db.commit()
+    logger.info(f"PO {po_id} manually rejected: reason={payload.reason}")
+    return {
+        "po_id": po.id,
+        "decision": "rejected",
+        "reason": payload.reason,
     }

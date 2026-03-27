@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 from sqlalchemy import Column, Integer, String, Float, DateTime, Text
 from pydantic import BaseModel
@@ -16,7 +16,7 @@ class PurchaseOrderDB(Base):
     status = Column(String, default="pending")
     erp_sync_status = Column(String, default="not_synced")
     erp_sync_error = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class AuditLogDB(Base):
@@ -27,7 +27,8 @@ class AuditLogDB(Base):
     decision = Column(String, nullable=False)
     triggered_rules = Column(Text, nullable=True)
     confidence_score = Column(Float, nullable=True)
-    timestamp = Column(DateTime, default=datetime.utcnow)
+    reason = Column(Text, nullable=True)
+    timestamp = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 # Pydantic schemas
@@ -54,3 +55,7 @@ class PurchaseOrderRead(BaseModel):
 
 class IngestRequest(BaseModel):
     text: str
+
+
+class RejectRequest(BaseModel):
+    reason: str
